@@ -1,8 +1,11 @@
-template: solakon-one
+template: fox-ess-avocado
 products:
+  - brand: FoxESS
+    description:
+      generic: Avocado
   - brand: Solakon
     description:
-      generic: ONE Hybrid Inverter
+      generic: ONE
 capabilities: ["battery-control"]
 params:
   - name: usage
@@ -13,22 +16,14 @@ params:
     id: 1
   - name: capacity
     advanced: true
-  # battery control
   - name: minsoc
-    type: int
-    default: 10
     advanced: true
   - name: maxsoc
-    type: int
-    default: 100
     advanced: true
+  - name: maxacpower
+    default: 800
   - name: maxchargepower
-    type: int
-    default: 5000
-    advanced: true
-    help:
-      en: Maximum charge power in Watts
-      de: Maximale Ladeleistung in Watt
+    default: 1200
 render: |
   type: custom
   {{- if eq .usage "grid" }}
@@ -36,10 +31,10 @@ render: |
     source: modbus
     {{- include "modbus" . | indent 2 }}
     register:
-      address: 39134 # Active Power (kW → W by not applying scale)
+      address: 39168 # [Meter collection] Active power
       type: input
       decode: int32
-    scale: -1 # Invert sign: negative = import, positive = export
+    scale: -1 #
   energy:
     source: modbus
     {{- include "modbus" . | indent 2 }}
@@ -54,7 +49,7 @@ render: |
     source: modbus
     {{- include "modbus" . | indent 2 }}
     register:
-      address: 39118 # Total PV Power (kW → W by not applying scale)
+      address: 39118 # Total PV Power
       type: input
       decode: int32
   energy:
@@ -65,16 +60,17 @@ render: |
       type: input
       decode: uint32
     scale: 0.01 # Convert to kWh (raw / 100 = kWh)
+  maxacpower: {{ .maxacpower }}
   {{- end }}
   {{- if eq .usage "battery" }}
   power:
     source: modbus
     {{- include "modbus" . | indent 2 }}
     register:
-      address: 39237 # Battery Combined Power (W)
+      address: 39237 # Battery Combined Power
       type: input
       decode: int32
-    scale: -1 # Invert sign: negative = charging, positive = discharging
+    scale: -1 #
   soc:
     source: modbus
     {{- include "modbus" . | indent 2 }}
@@ -94,7 +90,7 @@ render: |
         encoding: uint16
   batterymode:
     source: watchdog
-    timeout: 5m
+    timeout: 30s
     reset: 1 # reset to normal mode
     set:
       source: switch
@@ -104,7 +100,7 @@ render: |
           source: sequence
           set:
           - source: const
-            value: 0 # Disable remote control
+            value: 0 # Disabled
             set:
               source: modbus
               {{- include "modbus" . | indent 12 }}
@@ -130,12 +126,12 @@ render: |
                 address: 46610 # Maximum SOC
                 type: writesingle
                 encoding: uint16
-      - case: 2 # hold - stop battery charge/discharge
+      - case: 2 # hold - stop battery discharge
         set:
           source: sequence
           set:
           - source: const
-            value: 0 # Disable remote control (system manages itself)
+            value: 5 # Battery Discharge
             set:
               source: modbus
               {{- include "modbus" . | indent 12 }}
@@ -144,29 +140,29 @@ render: |
                 type: writesingle
                 encoding: uint16
           - source: const
-            value: {{ .minsoc }}
+            value: 60 # Remote timeout 60 seconds
             set:
               source: modbus
               {{- include "modbus" . | indent 12 }}
               register:
-                address: 46609 # Minimum SOC OnGrid
+                address: 46002 # Remote Timeout Set
                 type: writesingle
                 encoding: uint16
           - source: const
-            value: {{ .minsoc }}
+            value: 0 # W
             set:
               source: modbus
               {{- include "modbus" . | indent 12 }}
               register:
-                address: 46610 # Maximum SOC (set to minsoc to prevent charging)
-                type: writesingle
-                encoding: uint16
+                address: 46003 # Remote Active Power
+                type: writemultiple
+                encoding: int32
       - case: 3 # charge - force battery charge
         set:
           source: sequence
           set:
           - source: const
-            value: 7 # Battery Charge mode
+            value: 15 # INV Charge (AC First)
             set:
               source: modbus
               {{- include "modbus" . | indent 12 }}
@@ -185,24 +181,16 @@ render: |
                 encoding: uint16
           - source: const
             value: {{ .maxchargepower }}
-            scale: -1 # Make negative for charging
             set:
               source: modbus
               {{- include "modbus" . | indent 12 }}
               register:
-                address: 46003 # Remote Active Power (negative for charging)
+                address: 46003 # Remote Active Power
                 type: writemultiple
                 encoding: int32
-          - source: const
-            value: {{ .maxsoc }}
-            set:
-              source: modbus
-              {{- include "modbus" . | indent 12 }}
-              register:
-                address: 46610 # Maximum SOC
-                type: writesingle
-                encoding: uint16
   capacity: {{ .capacity }} # kWh
+  maxchargepower: {{ .maxchargepower }} # W
+  maxdischargepower: {{ .maxacpower }} # W
   minsoc: {{ .minsoc }} # %
   maxsoc: {{ .maxsoc }} # %
   {{- end }}
